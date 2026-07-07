@@ -1,9 +1,13 @@
 #include <stdint.h>
-#include "libBareMetal.h"
-#include "utils/keys.h"
-#define size_t uint64_t
 
-void putpixel(int x, int y, char red, char green, char blue);
+// Enlace con las funciones nativas en ensamblador/C del kernel BareMetal OS
+extern "C" {
+    #include "libBareMetal.h"
+    #include "utils/keys.h"
+    void putpixel(int x, int y, char red, char green, char blue);
+}
+
+#define size_t uint64_t
 
 unsigned char *frame_buffer;
 unsigned char *video_memory;
@@ -12,9 +16,8 @@ uint16_t x_res, y_res;
 uint8_t depth;
 uint64_t frameBufferSize;
 
-// --- MICRO-FUENTE BITMAP 8x8 (Subconjunto ASCII para optimizar espacio) ---
-// Representación binaria de cada fila de píxeles para los caracteres necesarios.
-const uint8_t font8x8[16][8] = {
+// --- MICRO-FUENTE BITMAP 8x8 ---
+const uint8_t font8x8[17][8] = {
     {0x3C, 0x46, 0x4A, 0x52, 0x62, 0x3C, 0x00, 0x00}, // '0'
     {0x18, 0x28, 0x08, 0x08, 0x08, 0x3E, 0x00, 0x00}, // '1'
     {0x3C, 0x42, 0x02, 0x3C, 0x40, 0x7E, 0x00, 0x00}, // '2'
@@ -30,24 +33,24 @@ const uint8_t font8x8[16][8] = {
     {0x00, 0x3C, 0x42, 0x42, 0x42, 0x3C, 0x00, 0x00}, // 'O' o Grado
     {0x3C, 0x42, 0x42, 0x7E, 0x42, 0x42, 0x00, 0x00}, // 'A'
     {0x42, 0x42, 0x42, 0x42, 0x42, 0x3C, 0x00, 0x00}, // 'V'
-    {0x7E, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00, 0x00}  // 'T'
+    {0x7E, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00, 0x00}, // 'T'
+    {0x7E, 0x40, 0x78, 0x40, 0x40, 0x40, 0x00, 0x00}  // 'F' (Para FPS)
 };
 
-// Dibuja un solo carácter en pantalla escalándolo x2 para que se lea bien
 void draw_char(char c, int x, int y, char r, char g, char b) {
-    int idx = 11; // Por defecto espacio en blanco
+    int idx = 11; 
     if (c >= '0' && c <= '9') idx = c - '0';
     else if (c == ':') idx = 10;
     else if (c == ' ') idx = 11;
-    else if (c == '*') idx = 12; // Usamos '*' para el símbolo de grados
+    else if (c == '*') idx = 12; 
     else if (c == 'A') idx = 13;
     else if (c == 'V') idx = 14;
     else if (c == 'T') idx = 15;
+    else if (c == 'F') idx = 16;
 
     for (int row = 0; row < 8; row++) {
         for (int col = 0; col < 8; col++) {
             if ((font8x8[idx][row] >> (7 - col)) & 1) {
-                // Multiplicamos x2 para mejorar la legibilidad (bloques de 2x2 píxeles)
                 putpixel(x + col*2,     y + row*2,     r, g, b);
                 putpixel(x + col*2 + 1, y + row*2,     r, g, b);
                 putpixel(x + col*2,     y + row*2 + 1, r, g, b);
@@ -57,18 +60,16 @@ void draw_char(char c, int x, int y, char r, char g, char b) {
     }
 }
 
-// Dibuja una cadena de texto predefinida usando nuestra fuente integrada
 void draw_string(const char *str, int x, int y, char r, char g, char b) {
     while (*str) {
         draw_char(*str, x, y, r, g, b);
-        x += 18; // Desplazamiento horizontal por carácter (8 px * 2 de escala + 2 de espacio)
+        x += 18;
         str++;
     }
 }
 
-// Convierte un número entero a texto de forma manual y lo dibuja
 void draw_number(int num, int x, int y, char r, char g, char b) {
-    char buf[5] = "000";
+    char buf[4] = "000";
     if (num < 0) num = 0;
     if (num > 999) num = 999;
     buf[0] = (num / 100) + '0';
@@ -78,7 +79,7 @@ void draw_number(int num, int x, int y, char r, char g, char b) {
     draw_string(buf, x, y, r, g, b);
 }
 
-// --- TABLAS DE BUSQUEDA PUNTO FIJO ---
+// --- TABLAS DE BÚSQUEDA ---
 const int16_t SIN_LUT[91] = {
     0, 4, 8, 13, 17, 22, 26, 31, 35, 40, 44, 48, 53, 57, 61, 66, 70, 74, 79, 83,
     87, 91, 95, 100, 104, 108, 112, 116, 120, 124, 128, 131, 135, 139, 143, 146, 150, 154, 157, 161,
@@ -95,7 +96,7 @@ const int16_t COS_LUT[91] = {
     44, 40, 35, 31, 26, 22, 17, 13, 8, 4, 0
 };
 
-void *memcpy(void *dest, const void *src, size_t n) {
+extern "C" void *memcpy(void *dest, const void *src, size_t n) {
 	unsigned char *d = (unsigned char *)dest;
 	const unsigned char *s = (const unsigned char *)src;
 	while (n--) { *d++ = *s++; }
@@ -108,15 +109,20 @@ void b_system_delay(unsigned long long delay) {
 	asm volatile ("call *0x00100048" : : "c"(6), "a"(delay));
 }
 
+// Lee los ciclos de reloj de la CPU directamente usando ensamblador en línea
+inline uint64_t read_tsc() {
+    uint32_t lo, hi;
+    asm volatile ("rdtsc" : "=a"(lo), "=d"(hi));
+    return ((uint64_t)hi << 32) | lo;
+}
+
 void draw_projectile(int cx, int cy, int radius, char r, char g, char b) {
 	for (int y = -radius; y <= radius; y++) {
 		for (int x = -radius; x <= radius; x++) {
 			if (x*x + y*y <= radius*radius) {
 				int px = cx + x;
 				int py = cy + y;
-				if (px >= 0 && px < x_res && py >= 0 && py < y_res) {
-					putpixel(px, py, r, g, b);
-				}
+				if (px >= 0 && px < x_res && py >= 0 && py < y_res) putpixel(px, py, r, g, b);
 			}
 		}
 	}
@@ -137,7 +143,7 @@ void draw_line(int x0, int y0, int x1, int y1, char r, char g, char b) {
 	}
 }
 
-int main(void)
+extern "C" int main(void)
 {
 	x_res = *(uint16_t *)(0x5088);
 	y_res = *(uint16_t *)(0x508A);
@@ -150,21 +156,24 @@ int main(void)
 	cli_save = (unsigned char *)(0xFFFF800001F00000);
 	memcpy(cli_save, video_memory, frameBufferSize);
 
-	// --- CONFIGURACIÓN DE PANELES ---
-	int UI_HEIGHT = 60; // Altura fija en píxeles del panel superior de instrucciones
-
-	// Parámetros físicos
+	int UI_HEIGHT = 60; 
 	int angle = 45;      
-	
 	int velocity = 60;   
-	int v_max = 300;
-
-	int gravity = 10;    
+	int gravity = 12;    
 	int start_x = 50;
 	int start_y = y_res - 50;
 
 	int p_active = 0;
 	int p_x = 0, p_y = 0, p_time = 0;
+
+	// --- VARIABLES DE MEDICIÓN DE FPS ---
+	uint64_t last_tsc = read_tsc();
+	int fps_counter = 0;
+	int current_fps = 0;
+    
+	// Asumimos una frecuencia estimada de CPU base de 2.5 GHz para el emulador/hardware.
+	// Si notas que el contador va descompensado, ajusta este valor a la velocidad en Hz de tu procesador.
+	uint64_t cpu_hz_per_second = 2500000000ULL; 
 
 	while(key != ASCII_q && key != ASCII_Q)
 	{
@@ -173,7 +182,7 @@ int main(void)
 		switch(key) {
 			case ASCII_w: case ASCII_W: if (angle < 90) angle += 5; break;
 			case ASCII_s: case ASCII_S: if (angle > 0) angle -= 5; break;
-			case ASCII_d: case ASCII_D: if (velocity < v_max) velocity += 5; break;
+			case ASCII_d: case ASCII_D: if (velocity < 150) velocity += 5; break;
 			case ASCII_a: case ASCII_A: if (velocity > 10) velocity -= 5; break;
 			case ASCII_SPACE: p_active = 1; p_time = 0; break;
 		}
@@ -184,7 +193,6 @@ int main(void)
 			int height = ((velocity * SIN_LUT[angle] * p_time) / 256) / 10 - (gravity * p_time * p_time) / 20;
 			int current_y = start_y - height;
 
-			// Colisión contra el suelo o si invade el panel superior (UI_HEIGHT)
 			if (current_y >= y_res - 45 || current_x >= x_res || current_y < UI_HEIGHT) {
 				p_active = 0;
 			} else {
@@ -193,51 +201,63 @@ int main(void)
 			}
 		}
 
-		// --- RENDERIZADO GENERAL ---
-		// Limpiar todo el buffer
-		for (int j = 0; j < frameBufferSize; ++j) frame_buffer[j] = 0;
+		// --- CÁLCULO DE FPS ---
+		fps_counter++;
+		uint64_t current_tsc = read_tsc();
+		// Si la diferencia de ciclos de CPU equivale a 1 segundo:
+		if (current_tsc - last_tsc >= cpu_hz_per_second) {
+			current_fps = fps_counter;
+			fps_counter = 0;
+			last_tsc = current_tsc;
+		}
 
-		// PANEL 1: Zona de gráficos e instrucciones (Abajo)
-		// Suelo
+		// --- RENDERIZADO GENERAL ---
+		// Limpieza de pantalla optimizada a nivel de punteros de 64 bits (Vectorización amigable para GCC)
+		uint64_t *long_frame_buffer = (uint64_t*)frame_buffer;
+		uint64_t total_quads = frameBufferSize / 8;
+		for (uint64_t j = 0; j < total_quads; ++j) long_frame_buffer[j] = 0;
+
+		// PANEL 1: Gráficos
 		for (int x = 0; x < x_res; x++) {
 			for (int sy = y_res - 45; sy < y_res; sy++) putpixel(x, sy, 34, 139, 34);
 		}
-		// Vector de disparo
 		int vector_x = start_x + (COS_LUT[angle] * velocity) / 400;
 		int vector_y = start_y - (SIN_LUT[angle] * velocity) / 400;
 		draw_line(start_x, start_y, vector_x, vector_y, 255, 165, 0);
 
-		// Proyectil
 		if (p_active) draw_projectile(p_x, p_y, 6, 255, 0, 0);
 		else draw_projectile(start_x, start_y, 6, 120, 120, 120);
 
-		// PANEL 2: Cuadro de mandos / HUD (Arriba del todo, estático)
-		// Dibujamos un fondo gris oscuro para delimitar la zona de datos
+		// PANEL 2: HUD
 		for (int x = 0; x < x_res; x++) {
 			for (int y = 0; y < UI_HEIGHT; y++) putpixel(x, y, 40, 40, 40);
 		}
-		// Línea divisoria blanca entre paneles
 		for (int x = 0; x < x_res; x++) putpixel(x, UI_HEIGHT, 255, 255, 255);
 
-		// Dibujar textos dinámicos dentro del panel superior usando la fuente integrada
-		draw_string("A:", 20, 20, 255, 255, 255);       // Ángulo abreviado
+		// Textos del panel superior
+		draw_string("A:", 20, 20, 255, 255, 255);       
 		draw_number(angle, 60, 20, 0, 255, 0);
-		draw_string("*", 120, 20, 0, 255, 0);            // Símbolo de grados
+		draw_string("*", 120, 20, 0, 255, 0);            
 
-		draw_string("V:", 180, 20, 255, 255, 255);      // Velocidad abreviada
+		draw_string("V:", 180, 20, 255, 255, 255);      
 		draw_number(velocity, 220, 20, 0, 255, 0);
 
-		draw_string("T:", 340, 20, 255, 255, 255);      // Tiempo/Puntaje simulado
+		draw_string("T:", 340, 20, 255, 255, 255);      
 		draw_number(p_time, 380, 20, 255, 165, 0);
+
+		// NUEVO: Dibujar el contador de FPS reales calculados por hardware
+		draw_string("F:", 500, 20, 255, 255, 255);      
+		draw_number(current_fps, 540, 20, 255, 255, 0); // En color Amarillo
 
 		switchBuffers();
 		b_system_delay(40000);
 	}
 
 	memcpy(video_memory, cli_save, frameBufferSize);
+	return 0;
 }
 
-void putpixel(int x, int y, char red, char green, char blue) {
+extern "C" void putpixel(int x, int y, char red, char green, char blue) {
 	int offset = ((y * x_res) + x) * (depth / 8);
 	frame_buffer[offset+0] = blue;
 	frame_buffer[offset+1] = green;
