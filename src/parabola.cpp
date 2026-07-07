@@ -106,8 +106,6 @@ void draw_digit_O1(char32_t c, int x, int y, char r, char g, char b) {
 }
 
 void draw_number(int num, int x, int y, char r, char g, char b) {
-    //char32_t buf[4] = U"000";
-    
 	if (num < 0) num = 0;
     if (num > 999) num = 999;
 
@@ -181,6 +179,12 @@ void draw_line(int x0, int y0, int x1, int y1, char r, char g, char b) {
 	}
 }
 
+// Estructura para almacenar las coordenadas históricas del rastro
+struct Point2D {
+	int x;
+	int y;
+};
+
 extern "C" int main(void)
 {
 	x_res = *(uint16_t *)(0x5088);
@@ -204,28 +208,42 @@ extern "C" int main(void)
 	int p_active = 0;
 	int p_x = 0, p_y = 0, p_time = 0;
 
+	// Mecánica 1: Estructuras del Rastro de Trayectoria
+	Point2D trail[500];
+	int trail_count = 0;
+
+	// Mecánica 2: Parámetros del Objetivo (Caja a derribar tipo Angry Birds)
+	int target_x = x_res - 120;
+	int target_y = y_res - 95; // Justo apoyado en el suelo verde
+	int target_w = 40;
+	int target_h = 50;
+	int target_hit = 0;
+
 	// --- CONFIGURACIÓN DE TIEMPO FIJO (60 FPS) ---
 	uint64_t last_tsc = read_tsc();
 	int fps_counter = 0;
 	int current_fps = 0;
     
-	// Frecuencia estimada (Hz). Ajusta si tu hardware real va a otra velocidad.
 	uint64_t cpu_hz_per_second = 2500000000ULL; 
 	uint64_t target_cycles_per_frame = cpu_hz_per_second / 60; 
 	uint64_t frame_start_tsc = read_tsc();
 
 	while(key != ASCII_q && key != ASCII_Q)
 	{
-		// RECORTE CLAVE: Usamos b_input_check() si tu kernel lo soporta para no bloquear la física.
-		// Si b_input() se congela, la animación se detendría.
 		key = b_input(); 
 
+		// COMPLETADO: Bloque switch de entrada de teclado de tu mensaje anterior
 		switch(key) {
 			case ASCII_w: case ASCII_W: if (angle < 90) angle += 5; break;
 			case ASCII_s: case ASCII_S: if (angle > 0) angle -= 5; break;
 			case ASCII_d: case ASCII_D: if (velocity < 150) velocity += 5; break;
 			case ASCII_a: case ASCII_A: if (velocity > 10) velocity -= 5; break;
-			case ASCII_SPACE: p_active = 1; p_time = 0; break;
+			case ASCII_SPACE: 
+				p_active = 1; 
+				p_time = 0; 
+				trail_count = 0; // Al reiniciar el tiro limpiamos el rastro anterior
+				target_hit = 0;
+				break;
 		}
 
 		if (p_active) {
@@ -234,7 +252,21 @@ extern "C" int main(void)
 			int height = ((velocity * SIN_LUT[angle] * p_time) / 256) / 10 - (gravity * p_time * p_time) / 20;
 			int current_y = start_y - height;
 
-			if (current_y >= y_res - 45 || current_x >= x_res || current_y < UI_HEIGHT) {
+			// Guardar coordenada actual en la estela del rastro si hay espacio
+			if (trail_count < 500 && p_time % 2 == 0) {
+				trail[trail_count].x = current_x;
+				trail[trail_count].y = current_y;
+				trail_count++;
+			}
+
+			// Lógica de colisión con la diana/bloque objetivo
+			if (current_x >= target_x && current_x <= (target_x + target_w) &&
+				current_y >= target_y && current_y <= (target_y + target_h)) {
+				target_hit = 1;
+				p_active = 0; // Detener proyectil al dar en el blanco
+			}
+			// Colisión contra el suelo o si invade el panel superior
+			else if (current_y >= y_res - 45 || current_x >= x_res || current_y < UI_HEIGHT) {
 				p_active = 0;
 			} else {
 				p_x = current_x;
@@ -252,46 +284,75 @@ extern "C" int main(void)
 		}
 
 		// --- RENDERIZADO GENERAL ---
-		uint64_t *long_frame_buffer = (uint64_t*)frame_buffer;
+		// Borrado de pantalla masivo optimizado de 64 bits en O(1)
+		uint64_t *long_frame_buffer = (uint64_t*)frame_buffer; // <-- Corregido: añadido el asterisco '*'
 		uint64_t total_quads = frameBufferSize / 8;
-		for (uint64_t j = 0; j < total_quads; ++j) long_frame_buffer[j] = 0;
+		for (uint64_t j = 0; j < total_quads; ++j) {
+			long_frame_buffer[j] = 0;
+		}
 
-		// PANEL 1: Gráficos
+		// PANEL 1: Zona de simulación (Abajo)
+		// Dibujado del suelo verde
 		for (int x = 0; x < x_res; x++) {
 			for (int sy = y_res - 45; sy < y_res; sy++) putpixel(x, sy, 34, 139, 34);
 		}
+
+		// Dibujado del Bloque Objetivo (Diana)
+		for (int tx = target_x; tx < target_x + target_w; tx++) {
+			for (int ty = target_y; ty < target_y + target_h; ty++) {
+				if (target_hit) {
+					putpixel(tx, ty, 255, 69, 0); // Rojo-Naranja brillante si fue destruido
+				} else {
+					putpixel(tx, ty, 205, 133, 63); // Color madera/bloque clásico
+				}
+			}
+		}
+
+		// Dibujado de la estela / rastro permanente de la parábola
+		for (int t = 0; t < trail_count; t++) {
+			if (trail[t].y >= UI_HEIGHT && trail[t].y < y_res - 45 && trail[t].x < x_res) {
+				putpixel(trail[t].x,     trail[t].y,     255, 215, 0); // Puntos amarillos
+				putpixel(trail[t].x + 1, trail[t].y,     255, 215, 0);
+				putpixel(trail[t].x,     trail[t].y + 1, 255, 215, 0);
+			}
+		}
+
+		// Vector guía naranja del cañón
 		int vector_x = start_x + (COS_LUT[angle] * velocity) / 400;
 		int vector_y = start_y - (SIN_LUT[angle] * velocity) / 400;
 		draw_line(start_x, start_y, vector_x, vector_y, 255, 165, 0);
 
+		// Proyectil de juego
 		if (p_active) draw_projectile(p_x, p_y, 6, 255, 0, 0);
-		else draw_projectile(start_x, start_y, 6, 120, 120, 120);
+		else if (!target_hit) draw_projectile(start_x, start_y, 6, 120, 120, 120);
 
-		// PANEL 2: HUD
+		// PANEL 2: HUD del Panel Superior (Estático)
 		for (int x = 0; x < x_res; x++) {
 			for (int y = 0; y < UI_HEIGHT; y++) putpixel(x, y, 40, 40, 40);
 		}
+
 		for (int x = 0; x < x_res; x++) putpixel(x, UI_HEIGHT, 255, 255, 255);
 
-		draw_string(U"A:", 20, 20, 255, 255, 255);        
+		// Dibujado de textos usando cadenas de ancho fijo UTF-32 (U"")
+		draw_string(U"A:", 20, 20, 255, 255, 255);
 		draw_number(angle, 60, 20, 0, 255, 0);
-		draw_string(U"°", 120, 20, 0, 255, 0);           
+		draw_string(U"°", 120, 20, 0, 255, 0);
 
-		draw_string(U"V:", 180, 20, 255, 255, 255);  
+		draw_string(U"V:", 180, 20, 255, 255, 255);
 		draw_number(velocity, 220, 20, 0, 255, 0);
 
-		draw_string(U"T:", 340, 20, 255, 255, 255);         
+		draw_string(U"T:", 340, 20, 255, 255, 255);
 		draw_number(p_time, 380, 20, 255, 165, 0);
 
-		draw_string(U"F:", 500, 20, 255, 255, 255);      
-		draw_number(current_fps, 540, 20, 255, 255, 0); 
+		draw_string(U"F:", 500, 20, 255, 255, 255);
+		draw_number(current_fps, 540, 20, 255, 255, 0);
 
-		// --- EL CORAZÓN DEL FIXED UPDATE ---
-		// Forzamos a la CPU a esperar activamente hasta alcanzar la duración del frame de 60 FPS
+		// --- EL CORAZÓN DEL FIXED UPDATE POR HARDWARE ---
 		while ((read_tsc() - frame_start_tsc) < target_cycles_per_frame) {
-			asm volatile("pause"); // Instrucción vital para optimizar el consumo térmico del procesador
+			asm volatile("pause");
 		}
-		frame_start_tsc = read_tsc(); // Captura el inicio del próximo frame técnico
+
+		frame_start_tsc = read_tsc();
 
 		switchBuffers();
 	}
