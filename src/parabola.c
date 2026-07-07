@@ -155,8 +155,11 @@ int main(void)
 
 	// Parámetros físicos
 	int angle = 45;      
+	
 	int velocity = 60;   
-	int gravity = 12;    
+	int v_max = 300;
+
+	int gravity = 10;    
 	int start_x = 50;
 	int start_y = y_res - 50;
 
@@ -170,7 +173,7 @@ int main(void)
 		switch(key) {
 			case ASCII_w: case ASCII_W: if (angle < 90) angle += 5; break;
 			case ASCII_s: case ASCII_S: if (angle > 0) angle -= 5; break;
-			case ASCII_d: case ASCII_D: if (velocity < 150) velocity += 5; break;
+			case ASCII_d: case ASCII_D: if (velocity < v_max) velocity += 5; break;
 			case ASCII_a: case ASCII_A: if (velocity > 10) velocity -= 5; break;
 			case ASCII_SPACE: p_active = 1; p_time = 0; break;
 		}
