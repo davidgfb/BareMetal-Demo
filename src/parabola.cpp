@@ -42,18 +42,6 @@ const uint8_t numeros_font8x8[10][8] = {
 
 // O(n)
 Dict font8x8[] = {
-	/*
-    { U'0', {0x3C, 0x46, 0x4A, 0x52, 0x62, 0x3C, 0x00, 0x00} }, // Índice 0
-    { U'1', {0x18, 0x28, 0x08, 0x08, 0x08, 0x3E, 0x00, 0x00} }, // Índice 1
-    { U'2', {0x3C, 0x42, 0x02, 0x3C, 0x40, 0x7E, 0x00, 0x00} }, // Índice 2
-	{ U'3', {0x3C, 0x42, 0x1C, 0x02, 0x42, 0x3C, 0x00, 0x00} }, // Índice 3
-    { U'4', {0x08, 0x18, 0x28, 0x48, 0x7E, 0x08, 0x00, 0x00} }, // Índice 4
-    { U'5', {0x7E, 0x40, 0x7C, 0x02, 0x42, 0x3C, 0x00, 0x00} }, // Índice 5
-    { U'6', {0x3C, 0x40, 0x7C, 0x42, 0x42, 0x3C, 0x00, 0x00} }, // Índice 6
-    { U'7', {0x7E, 0x02, 0x04, 0x08, 0x10, 0x10, 0x00, 0x00} }, // Índice 7
-    { U'8', {0x3C, 0x42, 0x3C, 0x42, 0x42, 0x3C, 0x00, 0x00} }, // Índice 8
-    { U'9', {0x3C, 0x42, 0x3E, 0x02, 0x02, 0x3C, 0x00, 0x00} }, // Índice 9
-    */
     { U':', {0x00, 0x00, 0x18, 0x18, 0x00, 0x18, 0x18, 0x00} },
     { U' ', {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00} }, // Espacio
     { U'°', {0x38, 0x44, 0x44, 0x38, 0x00, 0x00, 0x00, 0x00} }, // Grado NO º
@@ -99,15 +87,6 @@ void draw_string(const char32_t *str, int x, int y, char r, char g, char b) {
     }
 }
 
-/*
-void draw_number(char32_t c) {
-    if (c >= U'0' && c <= U'9') {
-        int index = c - U'0'; // Convierte el carácter en índice (ej: U'5' - U'0' = 5)
-        // Usamos numeros_font8x8[index] directamente en 1 solo ciclo de reloj. ¡Sin bucles for!
-    }
-}
-*/
-
 void draw_digit_O1(char32_t c, int x, int y, char r, char g, char b) {
     if (c >= U'0' && c <= U'9') {
         int idx = c - U'0'; // Acceso instantáneo en O(1) calculando el índice directo
@@ -126,7 +105,6 @@ void draw_digit_O1(char32_t c, int x, int y, char r, char g, char b) {
     }
 }
 
-///*
 void draw_number(int num, int x, int y, char r, char g, char b) {
     //char32_t buf[4] = U"000";
     
@@ -142,17 +120,7 @@ void draw_number(int num, int x, int y, char r, char g, char b) {
     draw_digit_O1(digito_centena, x,      y, r, g, b);
     draw_digit_O1(digito_decena,  x + 18, y, r, g, b);
     draw_digit_O1(digito_unidad,  x + 36, y, r, g, b);
-    
-	/*
-	buf[0] = (num / 100) + U'0';
-    buf[1] = ((num % 100) / 10) + U'0';
-    buf[2] = (num % 10) + U'0';
-    buf[3] = U'\0';
-    
-	draw_string(buf, x, y, r, g, b);
-	*/
 }
-//*/
 
 // --- TABLAS DE BÚSQUEDA O(1) ---
 const int16_t SIN_LUT[91] = {
