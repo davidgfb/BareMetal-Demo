@@ -1,5 +1,7 @@
 # BareMetal Demo
 
+<img width="1039" height="844" alt="VirtualBox_Linux Mint MATE 22 1 (Aplicaciones Web) 1_07_07_2026_20_49_13" src="https://github.com/user-attachments/assets/9016924a-d7c4-4fe8-a676-40f2bf1d923d" />
+
 Various test/example programs for BareMetal OS.
 
 
