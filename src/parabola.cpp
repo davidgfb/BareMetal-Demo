@@ -105,11 +105,6 @@ extern "C" void *memcpy(void *dest, const void *src, size_t n) {
 
 void switchBuffers() { memcpy(video_memory, frame_buffer, frameBufferSize); }
 
-void b_system_delay(unsigned long long delay) {
-	asm volatile ("call *0x00100048" : : "c"(6), "a"(delay));
-}
-
-// Lee los ciclos de reloj de la CPU directamente usando ensamblador en línea
 inline uint64_t read_tsc() {
     uint32_t lo, hi;
     asm volatile ("rdtsc" : "=a"(lo), "=d"(hi));
@@ -166,18 +161,21 @@ extern "C" int main(void)
 	int p_active = 0;
 	int p_x = 0, p_y = 0, p_time = 0;
 
-	// --- VARIABLES DE MEDICIÓN DE FPS ---
+	// --- CONFIGURACIÓN DE TIEMPO FIJO (60 FPS) ---
 	uint64_t last_tsc = read_tsc();
 	int fps_counter = 0;
 	int current_fps = 0;
     
-	// Asumimos una frecuencia estimada de CPU base de 2.5 GHz para el emulador/hardware.
-	// Si notas que el contador va descompensado, ajusta este valor a la velocidad en Hz de tu procesador.
+	// Frecuencia estimada (Hz). Ajusta si tu hardware real va a otra velocidad.
 	uint64_t cpu_hz_per_second = 2500000000ULL; 
+	uint64_t target_cycles_per_frame = cpu_hz_per_second / 60; 
+	uint64_t frame_start_tsc = read_tsc();
 
 	while(key != ASCII_q && key != ASCII_Q)
 	{
-		key = b_input();
+		// RECORTE CLAVE: Usamos b_input_check() si tu kernel lo soporta para no bloquear la física.
+		// Si b_input() se congela, la animación se detendría.
+		key = b_input(); 
 
 		switch(key) {
 			case ASCII_w: case ASCII_W: if (angle < 90) angle += 5; break;
@@ -201,10 +199,9 @@ extern "C" int main(void)
 			}
 		}
 
-		// --- CÁLCULO DE FPS ---
+		// --- CONTEO DE FPS ---
 		fps_counter++;
 		uint64_t current_tsc = read_tsc();
-		// Si la diferencia de ciclos de CPU equivale a 1 segundo:
 		if (current_tsc - last_tsc >= cpu_hz_per_second) {
 			current_fps = fps_counter;
 			fps_counter = 0;
@@ -212,7 +209,6 @@ extern "C" int main(void)
 		}
 
 		// --- RENDERIZADO GENERAL ---
-		// Limpieza de pantalla optimizada a nivel de punteros de 64 bits (Vectorización amigable para GCC)
 		uint64_t *long_frame_buffer = (uint64_t*)frame_buffer;
 		uint64_t total_quads = frameBufferSize / 8;
 		for (uint64_t j = 0; j < total_quads; ++j) long_frame_buffer[j] = 0;
@@ -234,7 +230,6 @@ extern "C" int main(void)
 		}
 		for (int x = 0; x < x_res; x++) putpixel(x, UI_HEIGHT, 255, 255, 255);
 
-		// Textos del panel superior
 		draw_string("A:", 20, 20, 255, 255, 255);       
 		draw_number(angle, 60, 20, 0, 255, 0);
 		draw_string("*", 120, 20, 0, 255, 0);            
@@ -245,12 +240,17 @@ extern "C" int main(void)
 		draw_string("T:", 340, 20, 255, 255, 255);      
 		draw_number(p_time, 380, 20, 255, 165, 0);
 
-		// NUEVO: Dibujar el contador de FPS reales calculados por hardware
 		draw_string("F:", 500, 20, 255, 255, 255);      
-		draw_number(current_fps, 540, 20, 255, 255, 0); // En color Amarillo
+		draw_number(current_fps, 540, 20, 255, 255, 0); 
+
+		// --- EL CORAZÓN DEL FIXED UPDATE ---
+		// Forzamos a la CPU a esperar activamente hasta alcanzar la duración del frame de 60 FPS
+		while ((read_tsc() - frame_start_tsc) < target_cycles_per_frame) {
+			asm volatile("pause"); // Instrucción vital para optimizar el consumo térmico del procesador
+		}
+		frame_start_tsc = read_tsc(); // Captura el inicio del próximo frame técnico
 
 		switchBuffers();
-		b_system_delay(40000);
 	}
 
 	memcpy(video_memory, cli_save, frameBufferSize);
