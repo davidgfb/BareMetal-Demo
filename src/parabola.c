@@ -1,7 +1,6 @@
 #include <stdint.h>
 #include "libBareMetal.h"
 #include "utils/keys.h"
-#include "utils/debug-print.h"
 #define size_t uint64_t
 
 void putpixel(int x, int y, char red, char green, char blue);
@@ -11,55 +10,130 @@ unsigned char *video_memory;
 unsigned char *cli_save;
 uint16_t x_res, y_res;
 uint8_t depth;
-
 uint64_t frameBufferSize;
 
-void *memcpy(void *dest, const void *src, size_t n)
-{
+// --- MICRO-FUENTE BITMAP 8x8 (Subconjunto ASCII para optimizar espacio) ---
+// Representación binaria de cada fila de píxeles para los caracteres necesarios.
+const uint8_t font8x8[16][8] = {
+    {0x3C, 0x46, 0x4A, 0x52, 0x62, 0x3C, 0x00, 0x00}, // '0'
+    {0x18, 0x28, 0x08, 0x08, 0x08, 0x3E, 0x00, 0x00}, // '1'
+    {0x3C, 0x42, 0x02, 0x3C, 0x40, 0x7E, 0x00, 0x00}, // '2'
+    {0x3C, 0x42, 0x1C, 0x02, 0x42, 0x3C, 0x00, 0x00}, // '3'
+    {0x08, 0x18, 0x28, 0x48, 0x7E, 0x08, 0x00, 0x00}, // '4'
+    {0x7E, 0x40, 0x7C, 0x02, 0x42, 0x3C, 0x00, 0x00}, // '5'
+    {0x3C, 0x40, 0x7C, 0x42, 0x42, 0x3C, 0x00, 0x00}, // '6'
+    {0x7E, 0x02, 0x04, 0x08, 0x10, 0x10, 0x00, 0x00}, // '7'
+    {0x3C, 0x42, 0x3C, 0x42, 0x42, 0x3C, 0x00, 0x00}, // '8'
+    {0x3C, 0x42, 0x3E, 0x02, 0x02, 0x3C, 0x00, 0x00}, // '9'
+    {0x00, 0x00, 0x18, 0x18, 0x00, 0x18, 0x18, 0x00}, // ':'
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // ' ' (Espacio)
+    {0x00, 0x3C, 0x42, 0x42, 0x42, 0x3C, 0x00, 0x00}, // 'O' o Grado
+    {0x3C, 0x42, 0x42, 0x7E, 0x42, 0x42, 0x00, 0x00}, // 'A'
+    {0x42, 0x42, 0x42, 0x42, 0x42, 0x3C, 0x00, 0x00}, // 'V'
+    {0x7E, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00, 0x00}  // 'T'
+};
+
+// Dibuja un solo carácter en pantalla escalándolo x2 para que se lea bien
+void draw_char(char c, int x, int y, char r, char g, char b) {
+    int idx = 11; // Por defecto espacio en blanco
+    if (c >= '0' && c <= '9') idx = c - '0';
+    else if (c == ':') idx = 10;
+    else if (c == ' ') idx = 11;
+    else if (c == '*') idx = 12; // Usamos '*' para el símbolo de grados
+    else if (c == 'A') idx = 13;
+    else if (c == 'V') idx = 14;
+    else if (c == 'T') idx = 15;
+
+    for (int row = 0; row < 8; row++) {
+        for (int col = 0; col < 8; col++) {
+            if ((font8x8[idx][row] >> (7 - col)) & 1) {
+                // Multiplicamos x2 para mejorar la legibilidad (bloques de 2x2 píxeles)
+                putpixel(x + col*2,     y + row*2,     r, g, b);
+                putpixel(x + col*2 + 1, y + row*2,     r, g, b);
+                putpixel(x + col*2,     y + row*2 + 1, r, g, b);
+                putpixel(x + col*2 + 1, y + row*2 + 1, r, g, b);
+            }
+        }
+    }
+}
+
+// Dibuja una cadena de texto predefinida usando nuestra fuente integrada
+void draw_string(const char *str, int x, int y, char r, char g, char b) {
+    while (*str) {
+        draw_char(*str, x, y, r, g, b);
+        x += 18; // Desplazamiento horizontal por carácter (8 px * 2 de escala + 2 de espacio)
+        str++;
+    }
+}
+
+// Convierte un número entero a texto de forma manual y lo dibuja
+void draw_number(int num, int x, int y, char r, char g, char b) {
+    char buf[5] = "000";
+    if (num < 0) num = 0;
+    if (num > 999) num = 999;
+    buf[0] = (num / 100) + '0';
+    buf[1] = ((num % 100) / 10) + '0';
+    buf[2] = (num % 10) + '0';
+    buf[3] = '\0';
+    draw_string(buf, x, y, r, g, b);
+}
+
+// --- TABLAS DE BUSQUEDA PUNTO FIJO ---
+const int16_t SIN_LUT[91] = {
+    0, 4, 8, 13, 17, 22, 26, 31, 35, 40, 44, 48, 53, 57, 61, 66, 70, 74, 79, 83,
+    87, 91, 95, 100, 104, 108, 112, 116, 120, 124, 128, 131, 135, 139, 143, 146, 150, 154, 157, 161,
+    164, 167, 171, 174, 177, 181, 184, 187, 190, 193, 196, 198, 201, 204, 207, 209, 212, 214, 217, 219,
+    221, 223, 226, 228, 230, 232, 233, 235, 237, 238, 240, 241, 243, 244, 246, 247, 248, 249, 250, 251,
+    252, 253, 254, 254, 255, 255, 255, 256, 256, 256, 256
+};
+
+const int16_t COS_LUT[91] = {
+    256, 256, 256, 256, 255, 255, 255, 254, 254, 253, 252, 251, 250, 249, 248, 247, 246, 244, 243, 241,
+    240, 238, 237, 235, 233, 232, 230, 228, 226, 223, 221, 219, 217, 214, 212, 209, 207, 204, 201, 198,
+    196, 193, 190, 187, 184, 181, 177, 174, 171, 167, 164, 161, 157, 154, 150, 146, 143, 139, 135, 131,
+    128, 124, 120, 116, 112, 108, 104, 100, 95, 91, 87, 83, 79, 74, 70, 66, 61, 57, 53, 48,
+    44, 40, 35, 31, 26, 22, 17, 13, 8, 4, 0
+};
+
+void *memcpy(void *dest, const void *src, size_t n) {
 	unsigned char *d = (unsigned char *)dest;
 	const unsigned char *s = (const unsigned char *)src;
-
-	while (n--) {
-		*d++ = *s++;
-	}
-
+	while (n--) { *d++ = *s++; }
 	return dest;
 }
 
-void switchBuffers()
-{
-	memcpy(video_memory, frame_buffer, frameBufferSize);
-}
+void switchBuffers() { memcpy(video_memory, frame_buffer, frameBufferSize); }
 
-void b_system_delay(unsigned long long delay)
-{
+void b_system_delay(unsigned long long delay) {
 	asm volatile ("call *0x00100048" : : "c"(6), "a"(delay));
 }
 
-// Función encargada de calcular y renderizar la parábola
-void draw_parabola(char r, char g, char b)
-{
-	// El vértice (punto más bajo) estará en el centro horizontal y abajo en vertical
-	int center_x = x_res / 2;
-	int vertex_y = y_res - 50; 
-
-	// Factor de escala dinámico adaptado a la resolución actual de tu pantalla
-	// Evita que la parábola crezca demasiado rápido o lento
-	int scale = (x_res * x_res) / (4 * y_res);
-	if (scale == 0) scale = 1;
-
-	for (int x = 0; x < x_res; x++)
-	{
-		// Ecuación matemática: y = ((x - centro)^2 / escala)
-		// Restamos el resultado a vertex_y para que abra hacia ARRIBA en coordenadas de pantalla
-		long long diff_x = x - center_x;
-		int y = vertex_y - ((diff_x * diff_x) / scale);
-
-		// Control de límites para no escribir fuera de la memoria asignada
-		if (y >= 0 && y < y_res)
-		{
-			putpixel(x, y, r, g, b);
+void draw_projectile(int cx, int cy, int radius, char r, char g, char b) {
+	for (int y = -radius; y <= radius; y++) {
+		for (int x = -radius; x <= radius; x++) {
+			if (x*x + y*y <= radius*radius) {
+				int px = cx + x;
+				int py = cy + y;
+				if (px >= 0 && px < x_res && py >= 0 && py < y_res) {
+					putpixel(px, py, r, g, b);
+				}
+			}
 		}
+	}
+}
+
+void draw_line(int x0, int y0, int x1, int y1, char r, char g, char b) {
+	int dx = (x1 - x0 >= 0) ? x1 - x0 : x0 - x1;
+	int sx = x0 < x1 ? 1 : -1;
+	int dy = (y1 - y0 >= 0) ? y1 - y0 : y0 - y1;
+	int sy = y0 < y1 ? 1 : -1;
+	int err = (dx > dy ? dx : -dy) / 2, e2;
+	while (1) {
+		if (x0 >= 0 && x0 < x_res && y0 >= 0 && y0 < y_res) putpixel(x0, y0, r, g, b);
+		if (x0 == x1 && y0 == y1) break;
+		e2 = err;
+		if (e2 > -dx) { err -= dy; x0 += sx; }
+		if (e2 <  dy) { err += dx; y0 += sy; }
 	}
 }
 
@@ -68,56 +142,101 @@ int main(void)
 	x_res = *(uint16_t *)(0x5088);
 	y_res = *(uint16_t *)(0x508A);
 	unsigned char key = 0;
-	
-	debug_print("Resolution %d x", &x_res);
-	debug_print(" %d \n", &y_res);
-	debug_print("Commands:\nq to go back to shell\nPress SPACE to continue.", 0);
-
-	while(key != ASCII_SPACE)
-	{
-		key = b_input();
-	}
 
 	video_memory = (unsigned char *)(*(uint64_t *)(0x5080));
-
 	depth = 32;
 	frameBufferSize = x_res * y_res * 4;
 	frame_buffer = (unsigned char *)(0xFFFF800000F00000);
 	cli_save = (unsigned char *)(0xFFFF800001F00000);
-	memcpy(cli_save, video_memory, frameBufferSize); 
+	memcpy(cli_save, video_memory, frameBufferSize);
 
-	// Render inicial estático
-	for (int j = 0; j < frameBufferSize; ++j) {
-		frame_buffer[j] = 0;
-	}
-	draw_parabola(0, 255, 0); // Dibuja la parábola en color VERDE
-	switchBuffers();
+	// --- CONFIGURACIÓN DE PANELES ---
+	int UI_HEIGHT = 60; // Altura fija en píxeles del panel superior de instrucciones
 
-	// Bucle principal de ejecución que espera la tecla de salida
+	// Parámetros físicos
+	int angle = 45;      
+	int velocity = 60;   
+	int gravity = 12;    
+	int start_x = 50;
+	int start_y = y_res - 50;
+
+	int p_active = 0;
+	int p_x = 0, p_y = 0, p_time = 0;
+
 	while(key != ASCII_q && key != ASCII_Q)
 	{
 		key = b_input();
 
-		// Limpiar pantalla buffer intermedio
-		for (int j = 0; j < frameBufferSize; ++j) {
-			frame_buffer[j] = 0;
+		switch(key) {
+			case ASCII_w: case ASCII_W: if (angle < 90) angle += 5; break;
+			case ASCII_s: case ASCII_S: if (angle > 0) angle -= 5; break;
+			case ASCII_d: case ASCII_D: if (velocity < 150) velocity += 5; break;
+			case ASCII_a: case ASCII_A: if (velocity > 10) velocity -= 5; break;
+			case ASCII_SPACE: p_active = 1; p_time = 0; break;
 		}
 
-		// Volver a dibujar la parábola (Mantiene la pantalla actualizada)
-		draw_parabola(0, 255, 0); 
-		switchBuffers();
+		if (p_active) {
+			p_time++;
+			int current_x = start_x + ((velocity * COS_LUT[angle] * p_time) / 256) / 10;
+			int height = ((velocity * SIN_LUT[angle] * p_time) / 256) / 10 - (gravity * p_time * p_time) / 20;
+			int current_y = start_y - height;
 
-		b_system_delay(100000); // Pequeña pausa para no saturar la CPU
+			// Colisión contra el suelo o si invade el panel superior (UI_HEIGHT)
+			if (current_y >= y_res - 45 || current_x >= x_res || current_y < UI_HEIGHT) {
+				p_active = 0;
+			} else {
+				p_x = current_x;
+				p_y = current_y;
+			}
+		}
+
+		// --- RENDERIZADO GENERAL ---
+		// Limpiar todo el buffer
+		for (int j = 0; j < frameBufferSize; ++j) frame_buffer[j] = 0;
+
+		// PANEL 1: Zona de gráficos e instrucciones (Abajo)
+		// Suelo
+		for (int x = 0; x < x_res; x++) {
+			for (int sy = y_res - 45; sy < y_res; sy++) putpixel(x, sy, 34, 139, 34);
+		}
+		// Vector de disparo
+		int vector_x = start_x + (COS_LUT[angle] * velocity) / 400;
+		int vector_y = start_y - (SIN_LUT[angle] * velocity) / 400;
+		draw_line(start_x, start_y, vector_x, vector_y, 255, 165, 0);
+
+		// Proyectil
+		if (p_active) draw_projectile(p_x, p_y, 6, 255, 0, 0);
+		else draw_projectile(start_x, start_y, 6, 120, 120, 120);
+
+		// PANEL 2: Cuadro de mandos / HUD (Arriba del todo, estático)
+		// Dibujamos un fondo gris oscuro para delimitar la zona de datos
+		for (int x = 0; x < x_res; x++) {
+			for (int y = 0; y < UI_HEIGHT; y++) putpixel(x, y, 40, 40, 40);
+		}
+		// Línea divisoria blanca entre paneles
+		for (int x = 0; x < x_res; x++) putpixel(x, UI_HEIGHT, 255, 255, 255);
+
+		// Dibujar textos dinámicos dentro del panel superior usando la fuente integrada
+		draw_string("A:", 20, 20, 255, 255, 255);       // Ángulo abreviado
+		draw_number(angle, 60, 20, 0, 255, 0);
+		draw_string("*", 120, 20, 0, 255, 0);            // Símbolo de grados
+
+		draw_string("V:", 180, 20, 255, 255, 255);      // Velocidad abreviada
+		draw_number(velocity, 220, 20, 0, 255, 0);
+
+		draw_string("T:", 340, 20, 255, 255, 255);      // Tiempo/Puntaje simulado
+		draw_number(p_time, 380, 20, 255, 165, 0);
+
+		switchBuffers();
+		b_system_delay(40000);
 	}
-	
-	memcpy(video_memory, cli_save, frameBufferSize); // Restaurar terminal original
+
+	memcpy(video_memory, cli_save, frameBufferSize);
 }
 
-void putpixel(int x, int y, char red, char green, char blue)
-{
+void putpixel(int x, int y, char red, char green, char blue) {
 	int offset = ((y * x_res) + x) * (depth / 8);
 	frame_buffer[offset+0] = blue;
 	frame_buffer[offset+1] = green;
 	frame_buffer[offset+2] = red;
 }
-
